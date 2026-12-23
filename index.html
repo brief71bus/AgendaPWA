@@ -10,7 +10,6 @@
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="stylesheet" href="style.css">
   <script>
-    // Apply saved theme before paint to avoid flash
     (function() {
       try {
         var saved = localStorage.getItem('color-scheme');
@@ -54,10 +53,8 @@
     <button id="newMeetingBtn" class="fab" aria-label="New meeting">+ New Meeting</button>
   </div>
 
-  <!-- Toast container -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <!-- Meeting modal -->
   <div id="meetingModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <div class="modal-backdrop" data-close></div>
     <div class="modal-panel">
@@ -99,6 +96,42 @@
             <option value="monthly">Monthly</option>
           </select>
         </label>
+
+        <!-- Monthly rule — only shown when Repeat = Monthly -->
+        <div id="monthlyRuleField" class="hidden">
+          <label class="field">
+            <span>Monthly rule</span>
+            <select id="monthlyModeInput">
+              <option value="sameDay">Same day of month</option>
+              <option value="nthWeekday">Day of week (e.g. first Sunday)</option>
+            </select>
+          </label>
+
+          <div class="field-row hidden" id="nthWeekdayRow">
+            <label class="field">
+              <span>Which</span>
+              <select id="monthlyNthInput">
+                <option value="1">First</option>
+                <option value="2">Second</option>
+                <option value="3">Third</option>
+                <option value="4">Fourth</option>
+                <option value="-1">Last</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Day</span>
+              <select id="monthlyWeekdayInput">
+                <option value="0">Sunday</option>
+                <option value="1">Monday</option>
+                <option value="2">Tuesday</option>
+                <option value="3">Wednesday</option>
+                <option value="4">Thursday</option>
+                <option value="5">Friday</option>
+                <option value="6">Saturday</option>
+              </select>
+            </label>
+          </div>
+        </div>
 
         <label class="field hidden" id="recurrenceEndField">
           <span>Repeat until (optional)</span>

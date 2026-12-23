@@ -96,47 +96,108 @@ function getGridStart(year, month) {
   return start;
 }
 
-// Expand a recurring master event into occurrence dates within [rangeStart, rangeEnd]
+// =========================================================================
+// Recurrence helpers
+// =========================================================================
+
+// Date of the Nth <weekday> in year/month.
+//   nth: 1..4 (positive) or -1 (last)
+//   weekday: 0=Sun … 6=Sat
+// Returns a Date, or null if that occurrence doesn't exist this month.
+function nthWeekdayOfMonth(year, month, nth, weekday) {
+  if (nth === -1) {
+    const last = new Date(year, month + 1, 0);
+    const diff = (last.getDay() - weekday + 7) % 7;
+    return new Date(year, month, last.getDate() - diff);
+  }
+  const first = new Date(year, month, 1);
+  const offset = (weekday - first.getDay() + 7) % 7;
+  const day = 1 + offset + (nth - 1) * 7;
+  const candidate = new Date(year, month, day);
+  if (candidate.getMonth() !== month) return null; // 5th occurrence doesn't exist
+  return candidate;
+}
+
+// =========================================================================
+// Recurrence expansion
+// =========================================================================
 function expandRecurrence(ev, rangeStart, rangeEnd) {
+  // rangeStart / rangeEnd are ISO strings (YYYY-MM-DD)
   if (!ev.recurrence || ev.recurrence === 'none') {
     return [ev.date];
   }
 
-  const start = parseISO(ev.date);
-  const end = ev.recurrenceEnd ? parseISO(ev.recurrenceEnd) : rangeEnd;
-  const limit = end < rangeEnd ? end : rangeEnd;
+  const masterStart = ev.date;
+  const limit = ev.recurrenceEnd && ev.recurrenceEnd < rangeEnd
+    ? ev.recurrenceEnd
+    : rangeEnd;
+
+  if (masterStart > limit) return [];
+
   const results = [];
-  let cursor = new Date(start);
 
-  const pushIfInRange = (d) => {
-    const iso = toISO(d);
-    if (iso >= rangeStart && iso <= toISO(limit)) results.push(iso);
-  };
+  // ---- daily / weekly ----
+  if (ev.recurrence === 'daily' || ev.recurrence === 'weekly') {
+    let cursor = parseISO(masterStart);
+    const step = ev.recurrence === 'daily' ? 1 : 7;
+    let guard = 0;
 
-  // Cap iterations to avoid infinite loops
-  let guard = 0;
-  while (cursor <= limit && guard < 1000) {
-    pushIfInRange(cursor);
-
-    if (ev.recurrence === 'daily') {
-      cursor.setDate(cursor.getDate() + 1);
-    } else if (ev.recurrence === 'weekly') {
-      cursor.setDate(cursor.getDate() + 7);
-    } else if (ev.recurrence === 'monthly') {
-      const day = cursor.getDate();
-      cursor.setMonth(cursor.getMonth() + 1);
-      // Handle month-end overflow (e.g., Jan 31 → Feb 28)
-      if (cursor.getDate() !== day) {
-        cursor.setDate(0);
-      }
+    while (guard < 1000) {
+      const iso = toISO(cursor);
+      if (iso > limit) break;
+      if (iso >= rangeStart) results.push(iso);
+      cursor.setDate(cursor.getDate() + step);
+      guard++;
     }
-    guard++;
+    return results;
   }
 
-  return results;
+  // ---- monthly ----
+  if (ev.recurrence === 'monthly') {
+    const mode = ev.monthlyMode === 'nthWeekday' ? 'nthWeekday' : 'sameDay';
+
+    const start = parseISO(masterStart);
+    const startDay = start.getDate();
+    let year  = start.getFullYear();
+    let month = start.getMonth();
+
+    const rangeEndDate = parseISO(limit);
+    let guard = 0;
+
+    while (guard < 1000) {
+      const monthStart = new Date(year, month, 1);
+      if (monthStart > rangeEndDate) break;
+
+      let candidate = null;
+
+      if (mode === 'sameDay') {
+        const lastDay = new Date(year, month + 1, 0).getDate();
+        candidate = new Date(year, month, Math.min(startDay, lastDay));
+      } else {
+        const nth = Number(ev.monthlyNth) || 1;
+        const weekday = Number(ev.monthlyWeekday);
+        if (weekday >= 0 && weekday <= 6) {
+          candidate = nthWeekdayOfMonth(year, month, nth, weekday);
+        }
+      }
+
+      if (candidate) {
+        const iso = toISO(candidate);
+        if (iso >= masterStart && iso >= rangeStart && iso <= limit) {
+          results.push(iso);
+        }
+      }
+
+      month++;
+      if (month > 11) { month = 0; year++; }
+      guard++;
+    }
+    return results;
+  }
+
+  return [];
 }
 
-// Get all occurrences of all events within a date range
 function getOccurrences(rangeStartISO, rangeEndISO) {
   const out = [];
   for (const ev of events) {
@@ -186,21 +247,24 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.querySelectorAll('[data-close]').forEach(el => el.addEventListener('click', closeModal));
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
-  // All-day toggle hides time field
   document.getElementById('allDayInput').addEventListener('change', e => {
     document.getElementById('timeRow').classList.toggle('hidden', e.target.checked);
   });
 
-  // Recurrence select shows/hides end date
   document.getElementById('recurrenceInput').addEventListener('change', e => {
-    document.getElementById('recurrenceEndField').classList.toggle('hidden', e.target.value === 'none');
+    const val = e.target.value;
+    document.getElementById('recurrenceEndField').classList.toggle('hidden', val === 'none');
+    document.getElementById('monthlyRuleField').classList.toggle('hidden', val !== 'monthly');
+  });
+
+  document.getElementById('monthlyModeInput').addEventListener('change', e => {
+    document.getElementById('nthWeekdayRow').classList.toggle('hidden', e.target.value !== 'nthWeekday');
   });
 
   document.getElementById('exportBtn').addEventListener('click', exportJSON);
   document.getElementById('importBtn').addEventListener('click', () => document.getElementById('importFile').click());
   document.getElementById('importFile').addEventListener('change', onImportFile);
 
-  // Sync theme across tabs
   window.addEventListener('storage', e => {
     if (e.key === 'color-scheme') applyTheme();
   });
@@ -211,8 +275,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 // =========================================================================
 function toggleTheme() {
   const meta = document.querySelector('meta[name="color-scheme"]');
-  const current = meta.content;
-  const next = current === 'dark' ? 'light' : 'dark';
+  const next = meta.content === 'dark' ? 'light' : 'dark';
   meta.content = next;
   try { localStorage.setItem('color-scheme', next); } catch (e) {}
 }
@@ -383,6 +446,9 @@ const notesInput = () => document.getElementById('notesInput');
 const allDayInput = () => document.getElementById('allDayInput');
 const recurrenceInput = () => document.getElementById('recurrenceInput');
 const recurrenceEndInput = () => document.getElementById('recurrenceEndInput');
+const monthlyModeInput = () => document.getElementById('monthlyModeInput');
+const monthlyNthInput = () => document.getElementById('monthlyNthInput');
+const monthlyWeekdayInput = () => document.getElementById('monthlyWeekdayInput');
 const formError = () => document.getElementById('formError');
 const modalTitle = () => document.getElementById('modalTitle');
 const deleteBtn = () => document.getElementById('deleteBtn');
@@ -396,6 +462,8 @@ function openModalForCreate(prefillISO) {
   dateInput().value = prefillISO || toISO(new Date());
   document.getElementById('timeRow').classList.remove('hidden');
   document.getElementById('recurrenceEndField').classList.add('hidden');
+  document.getElementById('monthlyRuleField').classList.add('hidden');
+  document.getElementById('nthWeekdayRow').classList.add('hidden');
   modal().classList.remove('hidden');
   setTimeout(() => titleInput().focus(), 50);
 }
@@ -417,8 +485,15 @@ function openModalForEdit(id) {
   recurrenceInput().value = ev.recurrence || 'none';
   recurrenceEndInput().value = ev.recurrenceEnd || '';
 
+  const mode = ev.monthlyMode || 'sameDay';
+  monthlyModeInput().value = mode;
+  if (ev.monthlyNth !== undefined) monthlyNthInput().value = String(ev.monthlyNth);
+  if (ev.monthlyWeekday !== undefined) monthlyWeekdayInput().value = String(ev.monthlyWeekday);
+
   document.getElementById('timeRow').classList.toggle('hidden', !!ev.allDay);
   document.getElementById('recurrenceEndField').classList.toggle('hidden', !ev.recurrence || ev.recurrence === 'none');
+  document.getElementById('monthlyRuleField').classList.toggle('hidden', ev.recurrence !== 'monthly');
+  document.getElementById('nthWeekdayRow').classList.toggle('hidden', mode !== 'nthWeekday');
 
   modal().classList.remove('hidden');
   setTimeout(() => titleInput().focus(), 50);
@@ -435,15 +510,34 @@ async function onFormSubmit(e) {
   const date = dateInput().value;
   if (!title || !date) { formError().classList.remove('hidden'); return; }
 
+  const recurrence = recurrenceInput().value;
+  const isMonthly = recurrence === 'monthly';
+
   const payload = {
     title,
     date,
     time: allDayInput().checked ? '' : timeInput().value,
     notes: notesInput().value.trim(),
     allDay: allDayInput().checked,
-    recurrence: recurrenceInput().value,
-    recurrenceEnd: recurrenceInput().value === 'none' ? '' : recurrenceEndInput().value
+    recurrence,
+    recurrenceEnd: recurrence === 'none' ? '' : recurrenceEndInput().value
   };
+
+  if (isMonthly) {
+    const mode = monthlyModeInput().value;
+    payload.monthlyMode = mode;
+    if (mode === 'nthWeekday') {
+      payload.monthlyNth = Number(monthlyNthInput().value);
+      payload.monthlyWeekday = Number(monthlyWeekdayInput().value);
+    } else {
+      delete payload.monthlyNth;
+      delete payload.monthlyWeekday;
+    }
+  } else {
+    delete payload.monthlyMode;
+    delete payload.monthlyNth;
+    delete payload.monthlyWeekday;
+  }
 
   try {
     if (editingId) {
@@ -521,20 +615,41 @@ async function onImportFile(e) {
 
     const cleaned = parsed
       .filter(ev => ev && typeof ev === 'object' && ev.id && ev.title && ev.date)
-      .map(ev => ({
-        id: String(ev.id),
-        title: String(ev.title).slice(0, 200),
-        date: String(ev.date),
-        time: ev.time ? String(ev.time) : '',
-        notes: ev.notes ? String(ev.notes) : '',
-        allDay: !!ev.allDay,
-        recurrence: ['none','daily','weekly','monthly'].includes(ev.recurrence) ? ev.recurrence : 'none',
-        recurrenceEnd: ev.recurrenceEnd ? String(ev.recurrenceEnd) : '',
-        createdAt: ev.createdAt || new Date().toISOString(),
-        updatedAt: ev.updatedAt || undefined
-      }));
+      .map(ev => {
+        const recurrence = ['none','daily','weekly','monthly'].includes(ev.recurrence)
+          ? ev.recurrence
+          : 'none';
 
-    if (cleaned.length === 0) { showToast('No valid events in file', 'error'); return; }
+        const out = {
+          id: String(ev.id),
+          title: String(ev.title).slice(0, 200),
+          date: String(ev.date),
+          time: ev.time ? String(ev.time) : '',
+          notes: ev.notes ? String(ev.notes) : '',
+          allDay: !!ev.allDay,
+          recurrence,
+          recurrenceEnd: ev.recurrenceEnd ? String(ev.recurrenceEnd) : '',
+          createdAt: ev.createdAt || new Date().toISOString(),
+          updatedAt: ev.updatedAt || undefined
+        };
+
+        if (recurrence === 'monthly') {
+          out.monthlyMode = ev.monthlyMode === 'nthWeekday' ? 'nthWeekday' : 'sameDay';
+          if (out.monthlyMode === 'nthWeekday') {
+            out.monthlyNth = Number(ev.monthlyNth) || 1;
+            out.monthlyWeekday = Number.isFinite(Number(ev.monthlyWeekday))
+              ? Number(ev.monthlyWeekday)
+              : 0;
+          }
+        }
+
+        return out;
+      });
+
+    if (cleaned.length === 0) {
+      showToast('No valid events in file', 'error');
+      return;
+    }
 
     await dbBulkPut(cleaned);
     events = await dbGetAll();

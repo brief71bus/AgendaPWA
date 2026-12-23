@@ -1,4 +1,4 @@
-const CACHE_NAME = 'calendar-v2';   // ← bumped from v1 for Milestone C
+const CACHE_NAME = 'calendar-2026-12-23-23-09';  
 const ASSETS = [
   './', './index.html', './style.css', './app.js', './manifest.json',
   './icons/icon-192.png', './icons/icon-512.png'
@@ -35,7 +35,6 @@ self.addEventListener('fetch', event => {
   );
 });
 
-// Allow main thread to force activation of a waiting worker
 self.addEventListener('message', event => {
   if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
 });

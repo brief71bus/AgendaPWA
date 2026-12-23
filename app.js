@@ -1,0 +1,548 @@
+// =========================================================================
+// IndexedDB layer
+// =========================================================================
+const DB_NAME = 'CalendarDB';
+const DB_VERSION = 1;
+const STORE_NAME = 'events';
+let dbPromise = null;
+
+function openDB() {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return dbPromise;
+}
+
+async function dbGetAll() {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const req = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getAll();
+    req.onsuccess = () => resolve(req.result || []);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function dbPut(ev) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    tx.objectStore(STORE_NAME).put(ev);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function dbDelete(id) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    tx.objectStore(STORE_NAME).delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function dbBulkPut(list) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    list.forEach(ev => store.put(ev));
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+// =========================================================================
+// State
+// =========================================================================
+let currentYear, currentMonth;
+let events = [];
+let editingId = null;
+
+// =========================================================================
+// Helpers
+// =========================================================================
+const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const DAY_SHORT = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+
+function isSameDay(a, b) {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+
+function toISO(date) {
+  return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
+}
+
+function parseISO(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+
+function getGridStart(year, month) {
+  const first = new Date(year, month, 1);
+  const dow = (first.getDay() + 6) % 7;
+  const start = new Date(first);
+  start.setDate(first.getDate() - dow);
+  return start;
+}
+
+// Expand a recurring master event into occurrence dates within [rangeStart, rangeEnd]
+function expandRecurrence(ev, rangeStart, rangeEnd) {
+  if (!ev.recurrence || ev.recurrence === 'none') {
+    return [ev.date];
+  }
+
+  const start = parseISO(ev.date);
+  const end = ev.recurrenceEnd ? parseISO(ev.recurrenceEnd) : rangeEnd;
+  const limit = end < rangeEnd ? end : rangeEnd;
+  const results = [];
+  let cursor = new Date(start);
+
+  const pushIfInRange = (d) => {
+    const iso = toISO(d);
+    if (iso >= rangeStart && iso <= toISO(limit)) results.push(iso);
+  };
+
+  // Cap iterations to avoid infinite loops
+  let guard = 0;
+  while (cursor <= limit && guard < 1000) {
+    pushIfInRange(cursor);
+
+    if (ev.recurrence === 'daily') {
+      cursor.setDate(cursor.getDate() + 1);
+    } else if (ev.recurrence === 'weekly') {
+      cursor.setDate(cursor.getDate() + 7);
+    } else if (ev.recurrence === 'monthly') {
+      const day = cursor.getDate();
+      cursor.setMonth(cursor.getMonth() + 1);
+      // Handle month-end overflow (e.g., Jan 31 → Feb 28)
+      if (cursor.getDate() !== day) {
+        cursor.setDate(0);
+      }
+    }
+    guard++;
+  }
+
+  return results;
+}
+
+// Get all occurrences of all events within a date range
+function getOccurrences(rangeStartISO, rangeEndISO) {
+  const out = [];
+  for (const ev of events) {
+    const dates = expandRecurrence(ev, rangeStartISO, rangeEndISO);
+    for (const d of dates) {
+      out.push({ ...ev, date: d, _masterDate: ev.date });
+    }
+  }
+  return out;
+}
+
+// =========================================================================
+// Toast
+// =========================================================================
+function showToast(message, type = 'info', duration = 2500) {
+  const container = document.getElementById('toastContainer');
+  const el = document.createElement('div');
+  el.className = 'toast ' + type;
+  el.textContent = message;
+  container.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = '0';
+    el.style.transition = 'opacity 0.2s';
+    setTimeout(() => el.remove(), 200);
+  }, duration);
+}
+
+// =========================================================================
+// Bootstrap
+// =========================================================================
+document.addEventListener('DOMContentLoaded', async () => {
+  const now = new Date();
+  currentYear = now.getFullYear();
+  currentMonth = now.getMonth();
+
+  events = await dbGetAll();
+  renderCalendar();
+  renderUpcomingList();
+
+  document.getElementById('prevMonth').addEventListener('click', () => changeMonth(-1));
+  document.getElementById('nextMonth').addEventListener('click', () => changeMonth(1));
+  document.getElementById('newMeetingBtn').addEventListener('click', () => openModalForCreate());
+  document.getElementById('themeToggle').addEventListener('click', toggleTheme);
+
+  document.getElementById('meetingForm').addEventListener('submit', onFormSubmit);
+  document.getElementById('deleteBtn').addEventListener('click', onDeleteClick);
+  document.querySelectorAll('[data-close]').forEach(el => el.addEventListener('click', closeModal));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+  // All-day toggle hides time field
+  document.getElementById('allDayInput').addEventListener('change', e => {
+    document.getElementById('timeRow').classList.toggle('hidden', e.target.checked);
+  });
+
+  // Recurrence select shows/hides end date
+  document.getElementById('recurrenceInput').addEventListener('change', e => {
+    document.getElementById('recurrenceEndField').classList.toggle('hidden', e.target.value === 'none');
+  });
+
+  document.getElementById('exportBtn').addEventListener('click', exportJSON);
+  document.getElementById('importBtn').addEventListener('click', () => document.getElementById('importFile').click());
+  document.getElementById('importFile').addEventListener('change', onImportFile);
+
+  // Sync theme across tabs
+  window.addEventListener('storage', e => {
+    if (e.key === 'color-scheme') applyTheme();
+  });
+});
+
+// =========================================================================
+// Theme
+// =========================================================================
+function toggleTheme() {
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  const current = meta.content;
+  const next = current === 'dark' ? 'light' : 'dark';
+  meta.content = next;
+  try { localStorage.setItem('color-scheme', next); } catch (e) {}
+}
+
+function applyTheme() {
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  try {
+    const saved = localStorage.getItem('color-scheme');
+    if (saved === 'dark' || saved === 'light') meta.content = saved;
+  } catch (e) {}
+}
+
+// =========================================================================
+// Calendar rendering
+// =========================================================================
+function renderCalendar() {
+  const grid = document.getElementById('calendarGrid');
+  const label = document.getElementById('monthLabel');
+  grid.innerHTML = '';
+  label.textContent = `${MONTH_NAMES[currentMonth]} ${currentYear}`;
+
+  const today = new Date();
+  const start = getGridStart(currentYear, currentMonth);
+  const firstISO = toISO(start);
+  const lastDate = new Date(start);
+  lastDate.setDate(start.getDate() + 41);
+  const lastISO = toISO(lastDate);
+
+  const occurrences = getOccurrences(firstISO, lastISO);
+
+  for (let i = 0; i < 42; i++) {
+    const date = new Date(start);
+    date.setDate(start.getDate() + i);
+    const iso = toISO(date);
+
+    const cell = document.createElement('div');
+    cell.className = 'day';
+    if (date.getMonth() !== currentMonth) cell.classList.add('other-month');
+    if (isSameDay(date, today)) cell.classList.add('today');
+    cell.dataset.date = iso;
+
+    const num = document.createElement('span');
+    num.className = 'num';
+    num.textContent = date.getDate();
+    cell.appendChild(num);
+
+    const eventsBox = document.createElement('div');
+    eventsBox.className = 'events';
+    cell.appendChild(eventsBox);
+
+    occurrences
+      .filter(ev => ev.date === iso)
+      .sort((a, b) => {
+        if (a.allDay && !b.allDay) return -1;
+        if (!a.allDay && b.allDay) return 1;
+        return (a.time || '99:99').localeCompare(b.time || '99:99');
+      })
+      .forEach(ev => {
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = 'event-pill' + (ev.recurrence && ev.recurrence !== 'none' ? ' recurring' : '');
+        pill.textContent = ev.allDay ? ev.title : (ev.time ? `${ev.time} ${ev.title}` : ev.title);
+        pill.addEventListener('click', e => {
+          e.stopPropagation();
+          openModalForEdit(ev.id);
+        });
+        eventsBox.appendChild(pill);
+      });
+
+    cell.addEventListener('click', () => openModalForCreate(iso));
+    grid.appendChild(cell);
+  }
+}
+
+function changeMonth(delta) {
+  currentMonth += delta;
+  if (currentMonth < 0) { currentMonth = 11; currentYear--; }
+  if (currentMonth > 11) { currentMonth = 0; currentYear++; }
+  renderCalendar();
+}
+
+// =========================================================================
+// Upcoming list
+// =========================================================================
+function renderUpcomingList() {
+  const list = document.getElementById('upcomingList');
+  const empty = document.getElementById('upcomingEmpty');
+  list.innerHTML = '';
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const todayISO = toISO(today);
+  const end = new Date(today);
+  end.setDate(end.getDate() + 30);
+  const endISO = toISO(end);
+
+  const occurrences = getOccurrences(todayISO, endISO)
+    .sort((a, b) => {
+      if (a.date !== b.date) return a.date.localeCompare(b.date);
+      if (a.allDay && !b.allDay) return -1;
+      if (!a.allDay && b.allDay) return 1;
+      return (a.time || '99:99').localeCompare(b.time || '99:99');
+    });
+
+  if (occurrences.length === 0) {
+    empty.classList.remove('hidden');
+    return;
+  }
+  empty.classList.add('hidden');
+
+  for (const ev of occurrences) {
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'upcoming-item';
+    btn.addEventListener('click', () => openModalForEdit(ev.id));
+
+    const [y, m, d] = ev.date.split('-').map(Number);
+    const dateObj = new Date(y, m - 1, d);
+    const dowIndex = (dateObj.getDay() + 6) % 7;
+    const isToday = ev.date === todayISO;
+
+    const chip = document.createElement('div');
+    chip.className = 'upcoming-date' + (isToday ? ' today-chip' : '');
+    const dowEl = document.createElement('span');
+    dowEl.className = 'dow';
+    dowEl.textContent = isToday ? 'Today' : DAY_SHORT[dowIndex];
+    chip.appendChild(dowEl);
+    const domEl = document.createElement('span');
+    domEl.className = 'dom';
+    domEl.textContent = d;
+    chip.appendChild(domEl);
+
+    const body = document.createElement('div');
+    body.className = 'upcoming-body';
+    const titleEl = document.createElement('div');
+    titleEl.className = 'upcoming-title';
+    titleEl.textContent = ev.title + (ev.recurrence && ev.recurrence !== 'none' ? ' ↻' : '');
+    body.appendChild(titleEl);
+
+    const metaParts = [];
+    if (ev.allDay) metaParts.push('All day');
+    else if (ev.time) metaParts.push(ev.time);
+    if (ev.notes) metaParts.push(ev.notes);
+    if (metaParts.length) {
+      const metaEl = document.createElement('div');
+      metaEl.className = 'upcoming-meta';
+      metaEl.textContent = metaParts.join(' · ');
+      body.appendChild(metaEl);
+    }
+
+    btn.appendChild(chip);
+    btn.appendChild(body);
+    li.appendChild(btn);
+    list.appendChild(li);
+  }
+}
+
+// =========================================================================
+// Modal
+// =========================================================================
+const modal = () => document.getElementById('meetingModal');
+const form = () => document.getElementById('meetingForm');
+const titleInput = () => document.getElementById('titleInput');
+const dateInput = () => document.getElementById('dateInput');
+const timeInput = () => document.getElementById('timeInput');
+const notesInput = () => document.getElementById('notesInput');
+const allDayInput = () => document.getElementById('allDayInput');
+const recurrenceInput = () => document.getElementById('recurrenceInput');
+const recurrenceEndInput = () => document.getElementById('recurrenceEndInput');
+const formError = () => document.getElementById('formError');
+const modalTitle = () => document.getElementById('modalTitle');
+const deleteBtn = () => document.getElementById('deleteBtn');
+
+function openModalForCreate(prefillISO) {
+  editingId = null;
+  form().reset();
+  formError().classList.add('hidden');
+  modalTitle().textContent = 'New Meeting';
+  deleteBtn().classList.add('hidden');
+  dateInput().value = prefillISO || toISO(new Date());
+  document.getElementById('timeRow').classList.remove('hidden');
+  document.getElementById('recurrenceEndField').classList.add('hidden');
+  modal().classList.remove('hidden');
+  setTimeout(() => titleInput().focus(), 50);
+}
+
+function openModalForEdit(id) {
+  const ev = events.find(e => e.id === id);
+  if (!ev) return;
+  editingId = id;
+  form().reset();
+  formError().classList.add('hidden');
+  modalTitle().textContent = 'Edit Meeting';
+  deleteBtn().classList.remove('hidden');
+
+  titleInput().value = ev.title || '';
+  dateInput().value = ev.date || '';
+  allDayInput().checked = !!ev.allDay;
+  timeInput().value = ev.time || '';
+  notesInput().value = ev.notes || '';
+  recurrenceInput().value = ev.recurrence || 'none';
+  recurrenceEndInput().value = ev.recurrenceEnd || '';
+
+  document.getElementById('timeRow').classList.toggle('hidden', !!ev.allDay);
+  document.getElementById('recurrenceEndField').classList.toggle('hidden', !ev.recurrence || ev.recurrence === 'none');
+
+  modal().classList.remove('hidden');
+  setTimeout(() => titleInput().focus(), 50);
+}
+
+function closeModal() {
+  modal().classList.add('hidden');
+  editingId = null;
+}
+
+async function onFormSubmit(e) {
+  e.preventDefault();
+  const title = titleInput().value.trim();
+  const date = dateInput().value;
+  if (!title || !date) { formError().classList.remove('hidden'); return; }
+
+  const payload = {
+    title,
+    date,
+    time: allDayInput().checked ? '' : timeInput().value,
+    notes: notesInput().value.trim(),
+    allDay: allDayInput().checked,
+    recurrence: recurrenceInput().value,
+    recurrenceEnd: recurrenceInput().value === 'none' ? '' : recurrenceEndInput().value
+  };
+
+  try {
+    if (editingId) {
+      const existing = events.find(ev => ev.id === editingId);
+      const updated = { ...existing, ...payload, updatedAt: new Date().toISOString() };
+      await dbPut(updated);
+      events = events.map(ev => ev.id === editingId ? updated : ev);
+      showToast('Meeting updated', 'success');
+    } else {
+      const ev = {
+        id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
+        ...payload,
+        createdAt: new Date().toISOString()
+      };
+      await dbPut(ev);
+      events.push(ev);
+      showToast('Meeting created', 'success');
+    }
+    closeModal();
+    renderCalendar();
+    renderUpcomingList();
+  } catch (err) {
+    console.error('Save failed:', err);
+    showToast('Save failed', 'error');
+  }
+}
+
+async function onDeleteClick() {
+  if (!editingId) return;
+  const ev = events.find(e => e.id === editingId);
+  const isRecurring = ev && ev.recurrence && ev.recurrence !== 'none';
+  const msg = isRecurring
+    ? `Delete "${ev.title}" and ALL its recurring occurrences?`
+    : `Delete "${ev ? ev.title : 'this meeting'}"?`;
+  if (!confirm(msg)) return;
+
+  try {
+    await dbDelete(editingId);
+    events = events.filter(e => e.id !== editingId);
+    closeModal();
+    renderCalendar();
+    renderUpcomingList();
+    showToast('Meeting deleted', 'success');
+  } catch (err) {
+    console.error('Delete failed:', err);
+    showToast('Delete failed', 'error');
+  }
+}
+
+// =========================================================================
+// Export / Import
+// =========================================================================
+async function exportJSON() {
+  const all = await dbGetAll();
+  const blob = new Blob([JSON.stringify(all, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `calendar-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  showToast(`Exported ${all.length} event(s)`, 'success');
+}
+
+async function onImportFile(e) {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+
+  try {
+    const parsed = JSON.parse(await file.text());
+    if (!Array.isArray(parsed)) throw new Error('File must contain a JSON array.');
+
+    const cleaned = parsed
+      .filter(ev => ev && typeof ev === 'object' && ev.id && ev.title && ev.date)
+      .map(ev => ({
+        id: String(ev.id),
+        title: String(ev.title).slice(0, 200),
+        date: String(ev.date),
+        time: ev.time ? String(ev.time) : '',
+        notes: ev.notes ? String(ev.notes) : '',
+        allDay: !!ev.allDay,
+        recurrence: ['none','daily','weekly','monthly'].includes(ev.recurrence) ? ev.recurrence : 'none',
+        recurrenceEnd: ev.recurrenceEnd ? String(ev.recurrenceEnd) : '',
+        createdAt: ev.createdAt || new Date().toISOString(),
+        updatedAt: ev.updatedAt || undefined
+      }));
+
+    if (cleaned.length === 0) { showToast('No valid events in file', 'error'); return; }
+
+    await dbBulkPut(cleaned);
+    events = await dbGetAll();
+    renderCalendar();
+    renderUpcomingList();
+    showToast(`Imported ${cleaned.length} event(s)`, 'success');
+  } catch (err) {
+    console.error('Import failed:', err);
+    showToast('Import failed: ' + err.message, 'error');
+  }
+}

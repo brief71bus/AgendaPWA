@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#4a90d9">
+  <meta name="color-scheme" content="light dark">
+  <title>My Calendar</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+  <script>
+    // Apply saved theme before paint to avoid flash
+    (function() {
+      try {
+        var saved = localStorage.getItem('color-scheme');
+        if (saved === 'dark' || saved === 'light') {
+          document.querySelector('meta[name="color-scheme"]').content = saved;
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <button id="prevMonth" class="nav-btn" aria-label="Previous month">‹</button>
+      <h1 id="monthLabel">—</h1>
+      <div class="topbar-right">
+        <button id="themeToggle" class="nav-btn" aria-label="Toggle theme" title="Toggle light/dark">◐</button>
+        <button id="nextMonth" class="nav-btn" aria-label="Next month">›</button>
+      </div>
+    </header>
+
+    <div class="toolbar">
+      <button id="exportBtn" class="tool-btn">⬇ Export JSON</button>
+      <button id="importBtn" class="tool-btn">⬆ Import JSON</button>
+      <input id="importFile" type="file" accept="application/json,.json" hidden>
+    </div>
+
+    <div class="weekdays">
+      <span>Mon</span><span>Tue</span><span>Wed</span>
+      <span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span>
+    </div>
+
+    <main id="calendarGrid" class="grid"></main>
+
+    <section class="upcoming">
+      <h2 class="section-title">Upcoming (next 30 days)</h2>
+      <ul id="upcomingList" class="upcoming-list"></ul>
+      <p id="upcomingEmpty" class="upcoming-empty hidden">No meetings in the next 30 days.</p>
+    </section>
+
+    <button id="newMeetingBtn" class="fab" aria-label="New meeting">+ New Meeting</button>
+  </div>
+
+  <!-- Toast container -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <!-- Meeting modal -->
+  <div id="meetingModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-backdrop" data-close></div>
+    <div class="modal-panel">
+      <header class="modal-header">
+        <h2 id="modalTitle">New Meeting</h2>
+        <button class="modal-close" data-close aria-label="Close">×</button>
+      </header>
+
+      <form id="meetingForm" class="modal-body" novalidate>
+        <label class="field">
+          <span>Title *</span>
+          <input id="titleInput" type="text" required maxlength="80" placeholder="e.g. Team standup" autocomplete="off">
+        </label>
+
+        <div class="field-row">
+          <label class="field">
+            <span>Date *</span>
+            <input id="dateInput" type="date" required>
+          </label>
+          <label class="field checkbox-field">
+            <input id="allDayInput" type="checkbox">
+            <span>All day</span>
+          </label>
+        </div>
+
+        <div class="field-row" id="timeRow">
+          <label class="field">
+            <span>Time</span>
+            <input id="timeInput" type="time">
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Repeat</span>
+          <select id="recurrenceInput">
+            <option value="none">Does not repeat</option>
+            <option value="daily">Daily</option>
+            <option value="weekly">Weekly</option>
+            <option value="monthly">Monthly</option>
+          </select>
+        </label>
+
+        <label class="field hidden" id="recurrenceEndField">
+          <span>Repeat until (optional)</span>
+          <input id="recurrenceEndInput" type="date">
+        </label>
+
+        <label class="field">
+          <span>Notes</span>
+          <textarea id="notesInput" rows="3" placeholder="Location, agenda, attendees…"></textarea>
+        </label>
+
+        <p id="formError" class="form-error hidden">Please enter a title and date.</p>
+
+        <footer class="modal-footer">
+          <button type="button" class="btn btn-danger hidden" id="deleteBtn">Delete</button>
+          <div class="spacer"></div>
+          <button type="button" class="btn btn-secondary" data-close>Cancel</button>
+          <button type="submit" class="btn btn-primary">Save</button>
+        </footer>
+      </form>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(err => console.warn('SW failed:', err));
+    }
+  </script>
+</body>
+</html>

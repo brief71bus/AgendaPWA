@@ -1,32 +1,32 @@
 :root {
-  --primary: #4a90d9;
-  --primary-dark: #3570b0;
+  --primary: hsl(270, 100%, 50%);
+  --primary-dark: hsl(270, 50%, 25%);
   --bg: #f5f7fa;
-  --surface: #ffffff;
+  --surface: hsl(270, 50%, 100%);
   --text: #222;
-  --muted: #9aa5b1;
-  --border: #e1e6ec;
-  --today: #ffe9a8;
-  --danger: #d9534f;
-  --danger-dark: #b73e3b;
-  --input-bg: #fbfcfd;
-  --chip-today: #f2b705;
+  --muted: hsl(220, 20%, 80%);
+  --border: hsl(220, 20%, 90%);
+  --today: hsl(40, 100%, 80%);
+  --danger: hsl(0, 60%, 60%);
+  --danger-dark: hsl(0, 50%, 50%);
+  --input-bg: hsl(220, 30%, 99%);
+  --chip-today: hsl(45, 95%, 50%);
   --chip-today-text: #222;
   color-scheme: light dark;
 }
 
 /* Dark mode via meta override (no JS dependency) */
 :root:has(> head > meta[name="color-scheme"][content="dark"]) {
-  --primary: #5b9fe0;
-  --primary-dark: #4a8ac4;
+  --primary: hsl(270, 100%, 25%);
+  --primary-dark: hsl(209, 51%, 53%);
   --bg: #121417;
-  --surface: #1c1f24;
+  --surface: hsl(220, 20%, 20%);
   --text: #e8eaed;
-  --muted: #8b929c;
-  --border: #2a2e35;
-  --today: #4a4326;
-  --input-bg: #23272e;
-  --chip-today: #b8941a;
+  --muted: hsl(220, 10%, 60%);
+  --border: hsl(220, 10%, 20%);
+  --today: hsl(40, 100%, 20%);
+  --input-bg: hsl(220, 20%, 20%);
+  --chip-today: hsl(50, 80%, 40%);
   --chip-today-text: #111;
   color-scheme: dark;
 }

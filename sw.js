@@ -1,4 +1,4 @@
-const CACHE_NAME = 'calendar-2026-12-23-23-09';  
+const CACHE_NAME = 'calendar-2026-12-23-23-19';  
 const ASSETS = [
   './', './index.html', './style.css', './app.js', './manifest.json',
   './icons/icon-192.png', './icons/icon-512.png'

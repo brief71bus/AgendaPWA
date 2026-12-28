@@ -12,6 +12,8 @@
   --input-bg: hsl(220, 30%, 99%);
   --chip-today: hsl(45, 95%, 50%);
   --chip-today-text: #222;
+   --menu-bg: #ffffff;
+  --overlay: rgba(0,0,0,0.45);
   color-scheme: light dark;
 }
 
@@ -28,6 +30,7 @@
   --input-bg: hsl(220, 20%, 20%);
   --chip-today: hsl(50, 80%, 40%);
   --chip-today-text: #111;
+    --menu-bg: #1c1f24;
   color-scheme: dark;
 }
 :root:has(> head > meta[name="color-scheme"][content="light"]) {

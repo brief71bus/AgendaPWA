@@ -271,7 +271,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (e.key === 'color-scheme') applyTheme();
   });
 
-  updateThemeLabel();
+ updateThemeLabel();
+ // Reminders
+  initReminders();
 });
 
 // =========================================================================
@@ -533,6 +535,125 @@ function renderUpcomingList() {
 }
 
 // =========================================================================
+// Reminders
+// =========================================================================
+const FIRED_KEY = 'fired-reminders'; // localStorage key voor reeds gemelde reminders
+
+function initReminders() {
+  // Vraag notificatie-permissie één keer (niet blokkerend)
+  if ('Notification' in window && Notification.permission === 'default') {
+    Notification.requestPermission().catch(() => {});
+  }
+  // Check bij opstart + elke 30 seconden
+  checkReminders();
+  setInterval(checkReminders, 30_000);
+}
+
+function getFiredSet() {
+  try {
+    const raw = localStorage.getItem(FIRED_KEY);
+    return new Set(raw ? JSON.parse(raw) : []);
+  } catch (e) {
+    return new Set();
+  }
+}
+
+function saveFiredSet(set) {
+  try {
+    // Bewaar max 500 items om localStorage niet te laten groeien
+    const arr = Array.from(set).slice(-500);
+    localStorage.setItem(FIRED_KEY, JSON.stringify(arr));
+  } catch (e) {}
+}
+
+function reminderTime(ev) {
+  // Geeft het exacte tijdstip (ms) waarop de herinnering moet afgaan,
+  // of null als er geen herinnering is.
+  if (!ev.reminder || Number(ev.reminder) <= 0) return null;
+  const unit = ev.reminderUnit || 'minutes';
+
+  // Voor all-day events zonder tijd: gebruik 09:00 als anker
+  const timeStr = ev.allDay ? '09:00' : (ev.time || '09:00');
+  const [hh, mm] = timeStr.split(':').map(Number);
+
+  const d = parseISO(ev.date);
+  d.setHours(hh || 0, mm || 0, 0, 0);
+
+  const amount = Number(ev.reminder);
+  if (unit === 'minutes') d.setMinutes(d.getMinutes() - amount);
+  else if (unit === 'hours') d.setHours(d.getHours() - amount);
+  else if (unit === 'days') d.setDate(d.getDate() - amount);
+
+  return d.getTime();
+}
+
+function firedKeyFor(ev, occurrenceISO) {
+  // Unieke key per (master-event + occurrence-datum + reminder-instelling)
+  return `${ev.id}|${occurrenceISO}|${ev.reminder}|${ev.reminderUnit}`;
+}
+
+function checkReminders() {
+  const now = Date.now();
+  const fired = getFiredSet();
+  let changed = false;
+
+  // We bekijken een venster van vandaag t/m 7 dagen vooruit.
+  // (Verder vooruit is niet nodig — herinneringen voor "over 30 dagen"
+  //  worden pas relevant als de gebruiker de app dan opent.)
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const rangeStart = toISO(today);
+  const end = new Date(today);
+  end.setDate(end.getDate() + 7);
+  const rangeEnd = toISO(end);
+
+  const occurrences = getOccurrences(rangeStart, rangeEnd);
+
+  for (const ev of occurrences) {
+    const remindAt = reminderTime(ev);
+    if (remindAt === null) continue;
+
+    const key = firedKeyFor(ev, ev.date);
+    if (fired.has(key)) continue;
+
+    // Alleen melden als het tijdstip bereikt is (of hooguit 5 min geleden)
+    if (remindAt > now) continue;
+    if (now - remindAt > 5 * 60 * 1000) {
+      // Te oud (app was lang dicht) — markeer als afgevuurd zonder melding
+      fired.add(key);
+      changed = true;
+      continue;
+    }
+
+    fireNotification(ev);
+    fired.add(key);
+    changed = true;
+  }
+
+  if (changed) saveFiredSet(fired);
+}
+
+function fireNotification(ev) {
+  const title = ev.title || 'Meeting';
+  const when = ev.allDay
+    ? `All day on ${ev.date}`
+    : `${ev.date}${ev.time ? ' ' + ev.time : ''}`;
+  const body = `Reminder: ${when}${ev.notes ? ' — ' + ev.notes : ''}`;
+
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try {
+      new Notification(title, { body, tag: `reminder-${ev.id}-${ev.date}` });
+      return;
+    } catch (e) {
+      // Fallback hieronder
+    }
+  }
+
+  // Fallback: toast in de app zelf
+  showToast(`⏰ ${title} — ${when}`, 'info', 6000);
+}
+
+// =========================================================================
 // Modal
 // =========================================================================
 const modal = () => document.getElementById('meetingModal');
@@ -561,7 +682,9 @@ function openModalForCreate(prefillISO) {
   document.getElementById('timeRow').classList.remove('hidden');
   document.getElementById('recurrenceEndField').classList.add('hidden');
   document.getElementById('monthlyRuleField').classList.add('hidden');
-  document.getElementById('nthWeekdayRow').classList.add('hidden');
+ document.getElementById('nthWeekdayRow').classList.add('hidden');
+   document.getElementById('reminderInput').value = '0';
+  document.getElementById('reminderUnitInput').value = 'minutes';
   modal().classList.remove('hidden');
   setTimeout(() => titleInput().focus(), 50);
 }
@@ -582,7 +705,9 @@ function openModalForEdit(id) {
   notesInput().value = ev.notes || '';
   recurrenceInput().value = ev.recurrence || 'none';
   recurrenceEndInput().value = ev.recurrenceEnd || '';
-
+  document.getElementById('reminderInput').value = ev.reminder != null ? String(ev.reminder) : '0';
+ document.getElementById('reminderUnitInput').value = ev.reminderUnit || 'minutes';
+ 
   const mode = ev.monthlyMode || 'sameDay';
   monthlyModeInput().value = mode;
   if (ev.monthlyNth !== undefined) monthlyNthInput().value = String(ev.monthlyNth);
@@ -611,6 +736,10 @@ async function onFormSubmit(e) {
   const recurrence = recurrenceInput().value;
   const isMonthly = recurrence === 'monthly';
 
+  const reminderRaw = Number(document.getElementById('reminderInput').value);
+  const reminder = Number.isFinite(reminderRaw) && reminderRaw > 0 ? Math.floor(reminderRaw) : 0;
+  const reminderUnit = document.getElementById('reminderUnitInput').value || 'minutes';
+
   const payload = {
     title,
     date,
@@ -618,7 +747,9 @@ async function onFormSubmit(e) {
     notes: notesInput().value.trim(),
     allDay: allDayInput().checked,
     recurrence,
-    recurrenceEnd: recurrence === 'none' ? '' : recurrenceEndInput().value
+    recurrenceEnd: recurrence === 'none' ? '' : recurrenceEndInput().value,
+    reminder,
+    reminderUnit
   };
 
   if (isMonthly) {
@@ -717,6 +848,10 @@ async function onImportFile(e) {
         const recurrence = ['none','daily','weekly','monthly'].includes(ev.recurrence)
           ? ev.recurrence : 'none';
 
+            const reminderNum = Number(ev.reminder);
+        const validUnit = ['minutes','hours','days'].includes(ev.reminderUnit)
+          ? ev.reminderUnit : 'minutes';
+
         const out = {
           id: String(ev.id),
           title: String(ev.title).slice(0, 200),
@@ -726,6 +861,8 @@ async function onImportFile(e) {
           allDay: !!ev.allDay,
           recurrence,
           recurrenceEnd: ev.recurrenceEnd ? String(ev.recurrenceEnd) : '',
+          reminder: Number.isFinite(reminderNum) && reminderNum > 0 ? Math.floor(reminderNum) : 0,
+          reminderUnit: validUnit,
           createdAt: ev.createdAt || new Date().toISOString(),
           updatedAt: ev.updatedAt || undefined
         };

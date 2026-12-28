@@ -4,38 +4,24 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#4a90d9">
-  <meta name="color-scheme" content="light dark">
   <title>My Calendar</title>
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="stylesheet" href="style.css">
-  <script>
-    (function() {
-      try {
-        var saved = localStorage.getItem('color-scheme');
-        if (saved === 'dark' || saved === 'light') {
-          document.querySelector('meta[name="color-scheme"]').content = saved;
-        }
-      } catch (e) {}
-    })();
-  </script>
 </head>
 <body>
   <div id="app">
     <header class="topbar">
-      <button id="menuBtn" class="nav-btn" aria-label="Open menu" aria-controls="sideMenu" aria-expanded="false">
-        <span class="hamburger" aria-hidden="true">
-          <span></span><span></span><span></span>
-        </span>
-      </button>
-
+      <button id="prevMonth" class="nav-btn" aria-label="Previous month">‹</button>
       <h1 id="monthLabel">—</h1>
-
-      <div class="topbar-right">
-        <button id="prevMonth" class="nav-btn" aria-label="Previous month">‹</button>
-        <button id="nextMonth" class="nav-btn" aria-label="Next month">›</button>
-      </div>
+      <button id="nextMonth" class="nav-btn" aria-label="Next month">›</button>
     </header>
+
+    <div class="toolbar">
+      <button id="exportBtn" class="tool-btn" title="Download events as JSON">⬇ Export JSON</button>
+      <button id="importBtn" class="tool-btn" title="Import events from a JSON file">⬆ Import JSON</button>
+      <input id="importFile" type="file" accept="application/json,.json" hidden>
+    </div>
 
     <div class="weekdays">
       <span>Mon</span><span>Tue</span><span>Wed</span>
@@ -44,55 +30,10 @@
 
     <main id="calendarGrid" class="grid"></main>
 
-    <section class="upcoming">
-      <h2 class="section-title">Upcoming (next 30 days)</h2>
-      <ul id="upcomingList" class="upcoming-list"></ul>
-      <p id="upcomingEmpty" class="upcoming-empty hidden">No meetings in the next 30 days.</p>
-    </section>
-
-    <button id="newMeetingBtn" class="fab" aria-label="New meeting">+ New Meeting</button>
+    <button id="newMeetingBtn" class="fab" aria-label="New meeting">
+      + New Meeting
+    </button>
   </div>
-
-  <!-- ===== Drawer menu ===== -->
-  <div id="sideMenuOverlay" class="menu-overlay hidden" data-menu-close></div>
-  <nav id="sideMenu" class="side-menu" aria-label="Main menu" aria-hidden="true">
-    <header class="side-menu-header">
-      <h2>Menu</h2>
-      <button class="modal-close" data-menu-close aria-label="Close menu">×</button>
-    </header>
-
-    <ul class="menu-list">
-      <li>
-        <button type="button" class="menu-item" id="menuTodayBtn">
-          <span class="menu-icon">📅</span>
-          <span>Today</span>
-        </button>
-      </li>
-      <li>
-        <button type="button" class="menu-item" id="menuThemeBtn">
-          <span class="menu-icon">◐</span>
-          <span>Theme: <strong id="menuThemeLabel">Light</strong></span>
-        </button>
-      </li>
-      <li class="menu-divider" role="separator"></li>
-      <li>
-        <button type="button" class="menu-item" id="menuExportBtn">
-          <span class="menu-icon">⬇</span>
-          <span>Export JSON</span>
-        </button>
-      </li>
-      <li>
-        <button type="button" class="menu-item" id="menuImportBtn">
-          <span class="menu-icon">⬆</span>
-          <span>Import JSON</span>
-        </button>
-      </li>
-    </ul>
-
-    <input id="importFile" type="file" accept="application/json,.json" hidden>
-  </nav>
-
-  <div id="toastContainer" class="toast-container"></div>
 
   <!-- ===== Meeting modal ===== -->
   <div id="meetingModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
@@ -106,80 +47,25 @@
       <form id="meetingForm" class="modal-body" novalidate>
         <label class="field">
           <span>Title *</span>
-          <input id="titleInput" type="text" required maxlength="80" placeholder="e.g. Team standup" autocomplete="off">
+          <input id="titleInput" name="title" type="text" required maxlength="80"
+                 placeholder="e.g. Team standup" autocomplete="off">
         </label>
 
         <div class="field-row">
           <label class="field">
             <span>Date *</span>
-            <input id="dateInput" type="date" required>
+            <input id="dateInput" name="date" type="date" required>
           </label>
-          <label class="field checkbox-field">
-            <input id="allDayInput" type="checkbox">
-            <span>All day</span>
-          </label>
-        </div>
-
-        <div class="field-row" id="timeRow">
           <label class="field">
             <span>Time</span>
-            <input id="timeInput" type="time">
+            <input id="timeInput" name="time" type="time">
           </label>
         </div>
-
-        <label class="field">
-          <span>Repeat</span>
-          <select id="recurrenceInput">
-            <option value="none">Does not repeat</option>
-            <option value="daily">Daily</option>
-            <option value="weekly">Weekly</option>
-            <option value="monthly">Monthly</option>
-          </select>
-        </label>
-
-        <div id="monthlyRuleField" class="hidden">
-          <label class="field">
-            <span>Monthly rule</span>
-            <select id="monthlyModeInput">
-              <option value="sameDay">Same day of month</option>
-              <option value="nthWeekday">Day of week (e.g. first Sunday)</option>
-            </select>
-          </label>
-
-          <div class="field-row hidden" id="nthWeekdayRow">
-            <label class="field">
-              <span>Which</span>
-              <select id="monthlyNthInput">
-                <option value="1">First</option>
-                <option value="2">Second</option>
-                <option value="3">Third</option>
-                <option value="4">Fourth</option>
-                <option value="-1">Last</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>Day</span>
-              <select id="monthlyWeekdayInput">
-                <option value="0">Sunday</option>
-                <option value="1">Monday</option>
-                <option value="2">Tuesday</option>
-                <option value="3">Wednesday</option>
-                <option value="4">Thursday</option>
-                <option value="5">Friday</option>
-                <option value="6">Saturday</option>
-              </select>
-            </label>
-          </div>
-        </div>
-
-        <label class="field hidden" id="recurrenceEndField">
-          <span>Repeat until (optional)</span>
-          <input id="recurrenceEndInput" type="date">
-        </label>
 
         <label class="field">
           <span>Notes</span>
-          <textarea id="notesInput" rows="3" placeholder="Location, agenda, attendees…"></textarea>
+          <textarea id="notesInput" name="notes" rows="3"
+                    placeholder="Location, agenda, attendees…"></textarea>
         </label>
 
         <p id="formError" class="form-error hidden">Please enter a title and date.</p>
@@ -188,7 +74,7 @@
           <button type="button" class="btn btn-danger hidden" id="deleteBtn">Delete</button>
           <div class="spacer"></div>
           <button type="button" class="btn btn-secondary" data-close>Cancel</button>
-          <button type="submit" class="btn btn-primary">Save</button>
+          <button type="submit" class="btn btn-primary" id="saveBtn">Save</button>
         </footer>
       </form>
     </div>
@@ -197,7 +83,9 @@
   <script src="app.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js').catch(err => console.warn('SW failed:', err));
+      navigator.serviceWorker.register('./sw.js').catch(err => {
+        console.warn('SW registration failed:', err);
+      });
     }
   </script>
 </body>

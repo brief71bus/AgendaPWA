@@ -99,11 +99,6 @@ function getGridStart(year, month) {
 // =========================================================================
 // Recurrence helpers
 // =========================================================================
-
-// Date of the Nth <weekday> in year/month.
-//   nth: 1..4 (positive) or -1 (last)
-//   weekday: 0=Sun … 6=Sat
-// Returns a Date, or null if that occurrence doesn't exist this month.
 function nthWeekdayOfMonth(year, month, nth, weekday) {
   if (nth === -1) {
     const last = new Date(year, month + 1, 0);
@@ -114,34 +109,23 @@ function nthWeekdayOfMonth(year, month, nth, weekday) {
   const offset = (weekday - first.getDay() + 7) % 7;
   const day = 1 + offset + (nth - 1) * 7;
   const candidate = new Date(year, month, day);
-  if (candidate.getMonth() !== month) return null; // 5th occurrence doesn't exist
+  if (candidate.getMonth() !== month) return null;
   return candidate;
 }
 
-// =========================================================================
-// Recurrence expansion
-// =========================================================================
 function expandRecurrence(ev, rangeStart, rangeEnd) {
-  // rangeStart / rangeEnd are ISO strings (YYYY-MM-DD)
-  if (!ev.recurrence || ev.recurrence === 'none') {
-    return [ev.date];
-  }
+  if (!ev.recurrence || ev.recurrence === 'none') return [ev.date];
 
   const masterStart = ev.date;
-  const limit = ev.recurrenceEnd && ev.recurrenceEnd < rangeEnd
-    ? ev.recurrenceEnd
-    : rangeEnd;
-
+  const limit = ev.recurrenceEnd && ev.recurrenceEnd < rangeEnd ? ev.recurrenceEnd : rangeEnd;
   if (masterStart > limit) return [];
 
   const results = [];
 
-  // ---- daily / weekly ----
   if (ev.recurrence === 'daily' || ev.recurrence === 'weekly') {
     let cursor = parseISO(masterStart);
     const step = ev.recurrence === 'daily' ? 1 : 7;
     let guard = 0;
-
     while (guard < 1000) {
       const iso = toISO(cursor);
       if (iso > limit) break;
@@ -152,15 +136,12 @@ function expandRecurrence(ev, rangeStart, rangeEnd) {
     return results;
   }
 
-  // ---- monthly ----
   if (ev.recurrence === 'monthly') {
     const mode = ev.monthlyMode === 'nthWeekday' ? 'nthWeekday' : 'sameDay';
-
     const start = parseISO(masterStart);
     const startDay = start.getDate();
-    let year  = start.getFullYear();
+    let year = start.getFullYear();
     let month = start.getMonth();
-
     const rangeEndDate = parseISO(limit);
     let guard = 0;
 
@@ -169,7 +150,6 @@ function expandRecurrence(ev, rangeStart, rangeEnd) {
       if (monthStart > rangeEndDate) break;
 
       let candidate = null;
-
       if (mode === 'sameDay') {
         const lastDay = new Date(year, month + 1, 0).getDate();
         candidate = new Date(year, month, Math.min(startDay, lastDay));
@@ -183,9 +163,7 @@ function expandRecurrence(ev, rangeStart, rangeEnd) {
 
       if (candidate) {
         const iso = toISO(candidate);
-        if (iso >= masterStart && iso >= rangeStart && iso <= limit) {
-          results.push(iso);
-        }
+        if (iso >= masterStart && iso >= rangeStart && iso <= limit) results.push(iso);
       }
 
       month++;
@@ -202,9 +180,7 @@ function getOccurrences(rangeStartISO, rangeEndISO) {
   const out = [];
   for (const ev of events) {
     const dates = expandRecurrence(ev, rangeStartISO, rangeEndISO);
-    for (const d of dates) {
-      out.push({ ...ev, date: d, _masterDate: ev.date });
-    }
+    for (const d of dates) out.push({ ...ev, date: d, _masterDate: ev.date });
   }
   return out;
 }
@@ -237,47 +213,79 @@ document.addEventListener('DOMContentLoaded', async () => {
   renderCalendar();
   renderUpcomingList();
 
+  // Topbar
   document.getElementById('prevMonth').addEventListener('click', () => changeMonth(-1));
   document.getElementById('nextMonth').addEventListener('click', () => changeMonth(1));
   document.getElementById('newMeetingBtn').addEventListener('click', () => openModalForCreate());
-  document.getElementById('themeToggle').addEventListener('click', toggleTheme);
 
+  // Side menu
+  document.getElementById('menuBtn').addEventListener('click', openMenu);
+  document.querySelectorAll('[data-menu-close]').forEach(el => el.addEventListener('click', closeMenu));
+  document.getElementById('menuTodayBtn').addEventListener('click', () => {
+    const d = new Date();
+    currentYear = d.getFullYear();
+    currentMonth = d.getMonth();
+    renderCalendar();
+    closeMenu();
+  });
+  document.getElementById('menuThemeBtn').addEventListener('click', () => {
+    toggleTheme();
+    closeMenu();
+  });
+  document.getElementById('menuExportBtn').addEventListener('click', async () => {
+    await exportJSON();
+    closeMenu();
+  });
+  document.getElementById('menuImportBtn').addEventListener('click', () => {
+    document.getElementById('importFile').click();
+    closeMenu();
+  });
+  document.getElementById('importFile').addEventListener('change', onImportFile);
+
+  // Modal
   document.getElementById('meetingForm').addEventListener('submit', onFormSubmit);
   document.getElementById('deleteBtn').addEventListener('click', onDeleteClick);
   document.querySelectorAll('[data-close]').forEach(el => el.addEventListener('click', closeModal));
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { closeModal(); closeMenu(); }
+  });
 
+  // Modal-dependent fields
   document.getElementById('allDayInput').addEventListener('change', e => {
     document.getElementById('timeRow').classList.toggle('hidden', e.target.checked);
   });
-
   document.getElementById('recurrenceInput').addEventListener('change', e => {
     const val = e.target.value;
     document.getElementById('recurrenceEndField').classList.toggle('hidden', val === 'none');
     document.getElementById('monthlyRuleField').classList.toggle('hidden', val !== 'monthly');
   });
-
   document.getElementById('monthlyModeInput').addEventListener('change', e => {
     document.getElementById('nthWeekdayRow').classList.toggle('hidden', e.target.value !== 'nthWeekday');
   });
 
-  document.getElementById('exportBtn').addEventListener('click', exportJSON);
-  document.getElementById('importBtn').addEventListener('click', () => document.getElementById('importFile').click());
-  document.getElementById('importFile').addEventListener('change', onImportFile);
+  // Swipe navigation
+  initSwipeNavigation();
 
+  // Sync theme across tabs
   window.addEventListener('storage', e => {
     if (e.key === 'color-scheme') applyTheme();
   });
+
+  updateThemeLabel();
 });
 
 // =========================================================================
 // Theme
 // =========================================================================
+function isDark() {
+  return document.querySelector('meta[name="color-scheme"]').content === 'dark';
+}
+
 function toggleTheme() {
   const meta = document.querySelector('meta[name="color-scheme"]');
-  const next = meta.content === 'dark' ? 'light' : 'dark';
-  meta.content = next;
-  try { localStorage.setItem('color-scheme', next); } catch (e) {}
+  meta.content = isDark() ? 'light' : 'dark';
+  try { localStorage.setItem('color-scheme', meta.content); } catch (e) {}
+  updateThemeLabel();
 }
 
 function applyTheme() {
@@ -286,6 +294,29 @@ function applyTheme() {
     const saved = localStorage.getItem('color-scheme');
     if (saved === 'dark' || saved === 'light') meta.content = saved;
   } catch (e) {}
+  updateThemeLabel();
+}
+
+function updateThemeLabel() {
+  const el = document.getElementById('menuThemeLabel');
+  if (el) el.textContent = isDark() ? 'Dark' : 'Light';
+}
+
+// =========================================================================
+// Side menu
+// =========================================================================
+function openMenu() {
+  document.getElementById('sideMenu').classList.add('open');
+  document.getElementById('sideMenu').setAttribute('aria-hidden', 'false');
+  document.getElementById('sideMenuOverlay').classList.remove('hidden');
+  document.getElementById('menuBtn').setAttribute('aria-expanded', 'true');
+}
+
+function closeMenu() {
+  document.getElementById('sideMenu').classList.remove('open');
+  document.getElementById('sideMenu').setAttribute('aria-hidden', 'true');
+  document.getElementById('sideMenuOverlay').classList.add('hidden');
+  document.getElementById('menuBtn').setAttribute('aria-expanded', 'false');
 }
 
 // =========================================================================
@@ -355,6 +386,73 @@ function changeMonth(delta) {
   if (currentMonth < 0) { currentMonth = 11; currentYear--; }
   if (currentMonth > 11) { currentMonth = 0; currentYear++; }
   renderCalendar();
+}
+
+// =========================================================================
+// Swipe navigation
+// =========================================================================
+function initSwipeNavigation() {
+  const grid = document.getElementById('calendarGrid');
+  if (!grid) return;
+
+  let startX = 0, startY = 0, startTime = 0;
+  let tracking = false;
+  let directionLocked = null;
+  const MIN_SWIPE = 50;
+  const MAX_TIME = 800;
+  const MAX_VERTICAL = 60;
+
+  grid.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) return;
+    startX = e.touches[0].clientX;
+    startY = e.touches[0].clientY;
+    startTime = Date.now();
+    tracking = true;
+    directionLocked = null;
+  }, { passive: true });
+
+  grid.addEventListener('touchmove', (e) => {
+    if (!tracking || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - startX;
+    const dy = e.touches[0].clientY - startY;
+
+    if (!directionLocked && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+      directionLocked = Math.abs(dx) > Math.abs(dy) ? 'h' : 'v';
+    }
+
+    if (directionLocked === 'h') {
+      grid.classList.toggle('swiping-left', dx < -10);
+      grid.classList.toggle('swiping-right', dx > 10);
+    }
+  }, { passive: true });
+
+  grid.addEventListener('touchend', (e) => {
+    if (!tracking) return;
+    tracking = false;
+
+    const t = e.changedTouches && e.changedTouches[0];
+    if (!t) return;
+
+    const dx = t.clientX - startX;
+    const dy = t.clientY - startY;
+    const elapsed = Date.now() - startTime;
+
+    grid.classList.remove('swiping-left', 'swiping-right');
+
+    if (directionLocked !== 'h') return;
+    if (elapsed > MAX_TIME) return;
+    if (Math.abs(dy) > MAX_VERTICAL) return;
+    if (Math.abs(dx) < MIN_SWIPE) return;
+
+    if (dx < 0) changeMonth(1);
+    else changeMonth(-1);
+  }, { passive: true });
+
+  grid.addEventListener('touchcancel', () => {
+    tracking = false;
+    directionLocked = null;
+    grid.classList.remove('swiping-left', 'swiping-right');
+  }, { passive: true });
 }
 
 // =========================================================================
@@ -617,8 +715,7 @@ async function onImportFile(e) {
       .filter(ev => ev && typeof ev === 'object' && ev.id && ev.title && ev.date)
       .map(ev => {
         const recurrence = ['none','daily','weekly','monthly'].includes(ev.recurrence)
-          ? ev.recurrence
-          : 'none';
+          ? ev.recurrence : 'none';
 
         const out = {
           id: String(ev.id),
@@ -638,11 +735,9 @@ async function onImportFile(e) {
           if (out.monthlyMode === 'nthWeekday') {
             out.monthlyNth = Number(ev.monthlyNth) || 1;
             out.monthlyWeekday = Number.isFinite(Number(ev.monthlyWeekday))
-              ? Number(ev.monthlyWeekday)
-              : 0;
+              ? Number(ev.monthlyWeekday) : 0;
           }
         }
-
         return out;
       });
 

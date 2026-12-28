@@ -23,19 +23,19 @@
 <body>
   <div id="app">
     <header class="topbar">
-      <button id="prevMonth" class="nav-btn" aria-label="Previous month">‹</button>
+      <button id="menuBtn" class="nav-btn" aria-label="Open menu" aria-controls="sideMenu" aria-expanded="false">
+        <span class="hamburger" aria-hidden="true">
+          <span></span><span></span><span></span>
+        </span>
+      </button>
+
       <h1 id="monthLabel">—</h1>
+
       <div class="topbar-right">
-        <button id="themeToggle" class="nav-btn" aria-label="Toggle theme" title="Toggle light/dark">◐</button>
+        <button id="prevMonth" class="nav-btn" aria-label="Previous month">‹</button>
         <button id="nextMonth" class="nav-btn" aria-label="Next month">›</button>
       </div>
     </header>
-
-    <div class="toolbar">
-      <button id="exportBtn" class="tool-btn">⬇ Export JSON</button>
-      <button id="importBtn" class="tool-btn">⬆ Import JSON</button>
-      <input id="importFile" type="file" accept="application/json,.json" hidden>
-    </div>
 
     <div class="weekdays">
       <span>Mon</span><span>Tue</span><span>Wed</span>
@@ -53,8 +53,48 @@
     <button id="newMeetingBtn" class="fab" aria-label="New meeting">+ New Meeting</button>
   </div>
 
+  <!-- ===== Drawer menu ===== -->
+  <div id="sideMenuOverlay" class="menu-overlay hidden" data-menu-close></div>
+  <nav id="sideMenu" class="side-menu" aria-label="Main menu" aria-hidden="true">
+    <header class="side-menu-header">
+      <h2>Menu</h2>
+      <button class="modal-close" data-menu-close aria-label="Close menu">×</button>
+    </header>
+
+    <ul class="menu-list">
+      <li>
+        <button type="button" class="menu-item" id="menuTodayBtn">
+          <span class="menu-icon">📅</span>
+          <span>Today</span>
+        </button>
+      </li>
+      <li>
+        <button type="button" class="menu-item" id="menuThemeBtn">
+          <span class="menu-icon">◐</span>
+          <span>Theme: <strong id="menuThemeLabel">Light</strong></span>
+        </button>
+      </li>
+      <li class="menu-divider" role="separator"></li>
+      <li>
+        <button type="button" class="menu-item" id="menuExportBtn">
+          <span class="menu-icon">⬇</span>
+          <span>Export JSON</span>
+        </button>
+      </li>
+      <li>
+        <button type="button" class="menu-item" id="menuImportBtn">
+          <span class="menu-icon">⬆</span>
+          <span>Import JSON</span>
+        </button>
+      </li>
+    </ul>
+
+    <input id="importFile" type="file" accept="application/json,.json" hidden>
+  </nav>
+
   <div id="toastContainer" class="toast-container"></div>
 
+  <!-- ===== Meeting modal ===== -->
   <div id="meetingModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <div class="modal-backdrop" data-close></div>
     <div class="modal-panel">
@@ -97,7 +137,6 @@
           </select>
         </label>
 
-        <!-- Monthly rule — only shown when Repeat = Monthly -->
         <div id="monthlyRuleField" class="hidden">
           <label class="field">
             <span>Monthly rule</span>

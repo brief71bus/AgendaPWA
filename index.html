@@ -103,6 +103,14 @@
         <button class="modal-close" data-close aria-label="Close">×</button>
       </header>
 
+      <!-- Actie-rij bovenaan: Delete / Cancel / Save -->
+      <div class="modal-actions">
+        <button type="button" class="btn btn-danger hidden" id="deleteBtn">Delete</button>
+        <div class="spacer"></div>
+        <button type="button" class="btn btn-secondary" data-close>Cancel</button>
+        <button type="submit" form="meetingForm" class="btn btn-primary" id="saveBtn">Save</button>
+      </div>
+
       <form id="meetingForm" class="modal-body" novalidate>
         <label class="field">
           <span>Title *</span>
@@ -183,13 +191,6 @@
         </label>
 
         <p id="formError" class="form-error hidden">Please enter a title and date.</p>
-
-        <footer class="modal-footer">
-          <button type="button" class="btn btn-danger hidden" id="deleteBtn">Delete</button>
-          <div class="spacer"></div>
-          <button type="button" class="btn btn-secondary" data-close>Cancel</button>
-          <button type="submit" class="btn btn-primary">Save</button>
-        </footer>
       </form>
     </div>
   </div>
